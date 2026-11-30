@@ -47,6 +47,7 @@ named `city` produces `values.shipping.city`, not a flat `values.city`. There is
   type: 'text',       // key into your componentMap
   name: 'email',       // also the key this field's value is read/written under
   label: 'Email',
+  id: 'signup-email',   // optional; defaults to a unique, SSR-safe id
   required: true,       // display-only marker; independent of `validate`
   description: 'We will never share this',
   placeholder: 'you@example.com',

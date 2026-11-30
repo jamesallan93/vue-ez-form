@@ -1,5 +1,7 @@
 <script setup lang="ts">
 defineProps<{
+  id: string
+  name: string
   label?: string
   description?: string
   required?: boolean
@@ -17,11 +19,13 @@ const modelValue = defineModel<string>()
 
 <template>
   <div>
-    <label v-if="label">
+    <label v-if="label" :for="id">
       {{ label }}
       <span v-if="required">*</span>
     </label>
     <input
+      :id="id"
+      :name="name"
       v-model="modelValue"
       :placeholder="placeholder"
       :aria-invalid="!!error"

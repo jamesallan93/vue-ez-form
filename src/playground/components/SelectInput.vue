@@ -1,5 +1,7 @@
 <script setup lang="ts">
 defineProps<{
+  id: string
+  name: string
   label?: string
   description?: string
   required?: boolean
@@ -18,11 +20,11 @@ const modelValue = defineModel<string>()
 
 <template>
   <div>
-    <label v-if="label">
+    <label v-if="label" :for="id">
       {{ label }}
       <span v-if="required">*</span>
     </label>
-    <select v-model="modelValue" :aria-invalid="!!error" @blur="$emit('blur')">
+    <select :id="id" v-model="modelValue" :name="name" :aria-invalid="!!error" @blur="$emit('blur')">
       <option v-for="option in options" :key="option.value" :value="option.value">
         {{ option.label }}
       </option>

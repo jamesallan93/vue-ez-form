@@ -63,6 +63,8 @@
         :description="field.description"
         :placeholder="field.placeholder"
         :columns="field.columns ?? containerCols"
+        :name="fieldKey"
+        :id="field.id ?? `${formId}-${fieldKey}`"
       />
     </slot>
   </DefineFieldRenderer>
@@ -77,7 +79,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, provide, type Component } from 'vue'
+import { computed, inject, provide, useId, type Component } from 'vue'
 import { useFormEngine } from '../composables/useFormEngine'
 import { distributeColumns } from '../utils/columns'
 import { EZFORM_CONFIG, EZFORM_VALUES } from '../plugin'
@@ -94,6 +96,11 @@ interface FormProps {
 const { schema, componentMap, initialValues } = defineProps<FormProps>()
 
 const globalConfig = inject(EZFORM_CONFIG, undefined)
+
+// Prefix for each field's default `id`, unique per <Form> instance so two forms on one page
+// never collide. `useId` yields the same value on the server and in the browser, so the
+// ids survive hydration (unlike Math.random()).
+const formId = useId()
 
 // Local prop entries win per type key, so a single form can override or extend the
 // app-wide map without needing to repeat the whole thing.

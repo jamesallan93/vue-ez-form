@@ -6,8 +6,16 @@ every real input field to whatever you registered under `componentMap[field.type
 ## The contract: `FieldBinding`
 
 Whatever component you register receives this, `v-bind`-spread, plus `field.fieldProps`,
-`field.label`, `field.required`, `field.description`, `field.placeholder`, and the
-resolved `columns`:
+`field.label`, `field.required`, `field.description`, `field.placeholder`, the
+resolved `columns`, and two props for wiring up the DOM:
+
+- `name`: the field's full path, e.g. `email`, `address.street` or `items.0.name`.
+- `id`: unique per form and stable between server and browser rendering, so it is safe to
+  use for `<label :for="id">` in SSR apps (Nuxt). Override it per field with `id` in the
+  schema.
+
+Declare the ones you use as props. Any you don't declare fall through to your component's
+root element as plain HTML attributes, which is Vue's default behavior.
 
 ```ts
 interface FieldBinding<T = unknown> {
@@ -22,14 +30,14 @@ A minimal conforming component:
 
 ```vue
 <script setup lang="ts">
-defineProps<{ label?: string; error?: string; placeholder?: string }>()
+defineProps<{ id: string; name: string; label?: string; error?: string; placeholder?: string }>()
 defineEmits<{ blur: [] }>()
 const modelValue = defineModel<string>()
 </script>
 
 <template>
-  <label v-if="label">{{ label }}</label>
-  <input v-model="modelValue" :placeholder="placeholder" :aria-invalid="!!error" @blur="$emit('blur')" />
+  <label v-if="label" :for="id">{{ label }}</label>
+  <input :id="id" v-model="modelValue" :name="name" :placeholder="placeholder" :aria-invalid="!!error" @blur="$emit('blur')" />
   <p v-if="error" role="alert">{{ error }}</p>
 </template>
 ```

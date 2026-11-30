@@ -52,6 +52,11 @@ export interface InputFieldEntry {
   name: string
   /** Key into the user-supplied COMPONENT_MAP, selecting which component renders this field. */
   type: string
+  /**
+   * DOM id passed to the rendered component as its `id` prop, e.g. to link a `<label for>`.
+   * Defaults to a per-form unique, SSR-stable id built from the field's full path.
+   */
+  id?: string
   /** Label text shown alongside the field. */
   label?: string
   /**
