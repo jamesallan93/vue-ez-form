@@ -1,6 +1,6 @@
 {
   "name": "vue-ez-form",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "type": "module",
   "description": "A validator-agnostic, component-agnostic Vue 3 form engine.",
   "license": "MIT",
@@ -36,6 +36,7 @@
     "preview": "vite preview",
     "build-only": "vite build",
     "build:lib": "vite build --config vite.lib.config.ts",
+    "prepack": "npm run build:lib",
     "type-check": "vue-tsc --build",
     "lint": "run-s \"lint:*\"",
     "lint:oxlint": "oxlint . --fix",
