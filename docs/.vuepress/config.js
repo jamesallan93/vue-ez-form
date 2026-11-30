@@ -34,10 +34,14 @@ export default defineUserConfig({
   bundler: viteBundler(),
   theme: themeDefault({
     logo: '/logo.svg',
-    repo: 'jamesallan93/vue-ez-form',
-    docsDir: 'docs',
+    // GitHub icon at the top right of the navbar. This theme version takes `socialLinks`;
+    // the old `repo` option is ignored, which is why no GitHub link used to show.
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/jamesallan93/vue-ez-form', ariaLabel: 'GitHub' },
+    ],
     navbar: [
       { text: 'Guide', link: '/guide/' },
+      { text: 'Nuxt', link: '/guide/nuxt.md' },
       { text: '☕ Buy me a coffee', link: 'https://buymeacoffee.com/jamesallandev' },
     ],
     // Shown on pages without a sidebar (the home page). Rendered as HTML by the theme.
@@ -57,6 +61,7 @@ export default defineUserConfig({
         items: [
           { text: 'Introduction', link: '/guide/README.md' },
           { text: 'Getting Started', link: '/guide/getting-started.md' },
+          { text: 'Nuxt', link: '/guide/nuxt.md' },
         ],
       },
       {

@@ -44,12 +44,25 @@
 - **📐 Column layout:** lay fields out in rows and columns straight from the schema.
 - **🎯 Slots everywhere:** override any single field with your own markup when the component map is not enough.
 - **🪶 Tiny:** about 5 kB gzipped, with Vue as the only peer dependency.
+- **💚 Nuxt ready:** an official Nuxt module and SSR-safe field ids.
 
 ## 📦 Installation
 
 ```bash
 npm install vue-ez-form
 ```
+
+### Using Nuxt?
+
+Install the official Nuxt module instead. It registers `<EzForm>` globally, loads your
+`ez-form.config.ts` automatically and auto-imports the helpers:
+
+```bash
+npx nuxt module add @vue-ez-form/nuxt
+```
+
+See the [Nuxt guide](https://vue-ez-form.pages.dev/guide/nuxt.html), or the module's
+repo at [jamesallan93/vue-ez-form-nuxt](https://github.com/jamesallan93/vue-ez-form-nuxt).
 
 > [!WARNING]
 > EzForm is in early development and is not fully tested yet. It may contain bugs, so
