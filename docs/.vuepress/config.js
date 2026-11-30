@@ -2,6 +2,11 @@ import { viteBundler } from '@vuepress/bundler-vite'
 import { themeDefault } from '@vuepress/theme-default'
 import { defineUserConfig } from 'vuepress'
 
+// Cloudflare Web Analytics beacon token (Cloudflare dashboard > Analytics & Logs >
+// Web Analytics > site > JS snippet). Read from .env so the build only injects the
+// beacon when a token is set; local dev without one stays analytics-free.
+const cfAnalyticsToken = process.env.CF_WEB_ANALYTICS_TOKEN
+
 export default defineUserConfig({
   // Served from the domain root on Cloudflare Pages (https://vue-ez-form.pages.dev).
   // Switch to '/vue-ez-form/' if moving back to GitHub Pages.
@@ -10,6 +15,21 @@ export default defineUserConfig({
   title: 'EzForm',
   description:
     'A validator-agnostic, component-agnostic Vue 3 form engine. Bring your own inputs, bring your own validation library.',
+
+  // Injected via a tiny inline loader because VuePress does not escape the double
+  // quotes in a JSON attribute value, which breaks a plain data-cf-beacon attribute.
+  head: cfAnalyticsToken
+    ? [
+        [
+          'script',
+          {},
+          `(function(){var s=document.createElement('script');s.defer=true;` +
+            `s.src='https://static.cloudflareinsights.com/beacon.min.js';` +
+            `s.setAttribute('data-cf-beacon',${JSON.stringify(JSON.stringify({ token: cfAnalyticsToken }))});` +
+            `document.head.appendChild(s);})();`,
+        ],
+      ]
+    : [],
 
   bundler: viteBundler(),
   theme: themeDefault({
