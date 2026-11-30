@@ -6,12 +6,6 @@
 npm install vue-ez-form
 ```
 
-`vue` is a peer dependency. Install it too if your project doesn't already have it:
-
-```bash
-npm install vue
-```
-
 ## 1. Write a component for each input type
 
 EzForm ships no input components. You need at least one, and it just has to accept the
