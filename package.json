@@ -1,6 +1,6 @@
 {
   "name": "vue-ez-form",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "type": "module",
   "description": "A validator-agnostic, component-agnostic Vue 3 form engine.",
   "license": "MIT",
