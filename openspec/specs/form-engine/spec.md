@@ -98,19 +98,21 @@ appended, on every run.
 
 ### Requirement: Submission validates everything before calling the consumer
 `handleSubmit(onValid, onInvalid)` SHALL return a function that: marks `submitAttempted`,
-runs `validateAll()` across every field and group, then calls `onValid(values)` if the form
-is valid or `onInvalid(state)` otherwise.
+runs `validateAll()` across every field, group, array and the form-level validator, then
+calls `onValid(values, actions)` if the form is valid or `onInvalid(state)` otherwise.
 
 #### Scenario: Submitting a valid form
 - **WHEN** every field and group passes validation and the returned submit function is called
-- **THEN** `onValid` is called with the reconstructed `values` object, and `onInvalid` is not called
+- **THEN** `onValid` is called with the reconstructed `values` object and the form actions,
+  and `onInvalid` is not called
 
 #### Scenario: Submitting an invalid form
 - **WHEN** at least one field or group fails validation and the returned submit function is called
 - **THEN** `onInvalid` is called with the current `FormState`, and `onValid` is not called
 
 ### Requirement: Validators are called as pure functions, never hold state
-The engine SHALL be the only code that calls a field's or group's `validate`. It SHALL treat
+The engine SHALL be the only code that calls a field's, group's, array's or the form's
+`validate`. It SHALL treat
 Standard Schema objects and plain functions identically (normalizing both to the same issue
 shape) and SHALL await async validators correctly.
 

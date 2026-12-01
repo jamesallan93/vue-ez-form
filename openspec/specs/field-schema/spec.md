@@ -31,7 +31,9 @@ span more than one child field.
 
 #### Scenario: Cross-field issue routes to a specific child
 - **WHEN** a group's validator returns an issue with a `path`
-- **THEN** that issue is attributed to the child field named by `path[0]`
+- **THEN** that issue is attributed to the field at that full path under the group (every
+  segment joined, so `['address', 'city']` reaches a nested child), or becomes a group-level
+  error if no field matches
 
 #### Scenario: Cross-field issue with no path is group-level
 - **WHEN** a group's validator returns an issue with no `path`
