@@ -54,15 +54,17 @@ async function onSubmit(values: Record<string, unknown>, { setErrors, resetForm 
 </script>
 
 <template>
-  <Form :schema="schema" @submit="onSubmit" v-slot="{ submitForm, isSubmitting }">
-    <button type="button" :disabled="isSubmitting" @click="submitForm">
+  <Form as="form" :schema="schema" @submit="onSubmit" v-slot="{ isSubmitting }">
+    <button type="submit" :disabled="isSubmitting">
       {{ isSubmitting ? 'Creating account...' : 'Create account' }}
     </button>
   </Form>
 </template>
 ```
 
-`$fetch` is Nuxt's; use `fetch` or axios outside Nuxt.
+`as="form"` makes it a real `<form>`, so pressing Enter in any field submits it, and the
+browser's password manager recognises the signup. `$fetch` is Nuxt's; use `fetch` or axios
+outside Nuxt.
 
 ## What happens as the user types
 
@@ -109,7 +111,7 @@ Typing feedback can feel noisy on a short form. Turn change validation off for t
 it checks each field when the user leaves it, then everything on submit:
 
 ```vue
-<Form :schema="schema" :validate-on-change="false" @submit="onSubmit" />
+<Form as="form" :schema="schema" :validate-on-change="false" @submit="onSubmit" />
 ```
 
 See [when validation runs](/guide/validation.md#when-validation-runs) for the app-wide and

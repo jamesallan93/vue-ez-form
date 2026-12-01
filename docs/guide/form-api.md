@@ -9,6 +9,7 @@
 | `initialValues` | `Record<string, unknown>` | no, see [Default values](/guide/default-values.md) |
 | `validateOnBlur` | `boolean` | no, see [When validation runs](/guide/validation.md#when-validation-runs) |
 | `validateOnChange` | `boolean` | no, see [When validation runs](/guide/validation.md#when-validation-runs) |
+| `as` | `string` | no. Unset renders no wrapper; `'form'` renders a `<form>` that submits natively, see [Native submit](/guide/handling-forms.md#native-submit) |
 
 ## Events
 
@@ -20,8 +21,9 @@
 ## Default slot
 
 The default slot renders after the fields. Its props are the
-[form actions](/guide/handling-forms.md#formactions) plus `values`, `errors`, `touched`,
-`dirty`, `isSubmitting`, `isValid` and `submitForm`:
+[form actions](/guide/handling-forms.md#formactions) plus `values`, `fields`, `errors`,
+`touched`, `dirty`, `isSubmitting`, `isValid` and `submitForm`. See
+[Reading the form in the default slot](/guide/handling-forms.md#reading-the-form-in-the-default-slot):
 
 ```vue
 <Form :schema="schema" @submit="onSubmit" v-slot="{ submitForm, isSubmitting, setFieldValue }">
@@ -67,6 +69,8 @@ const formRef = ref<InstanceType<typeof Form> | null>(null)
 ```
 
 That example reads `state` directly to gate a submit button on a checkbox's live value.
+Buttons inside the form can do the same from the default slot with `fields` or `values`,
+without a ref.
 No event round-trip needed, since `state` is the same reactive object the engine itself
 mutates.
 

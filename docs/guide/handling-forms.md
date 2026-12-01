@@ -37,6 +37,39 @@ function onSubmit(values: Record<string, unknown>) {
 `<Form>` renders no button of its own. Put yours in the default slot (as above) or anywhere
 else and call `submitForm`.
 
+## Reading the form in the default slot
+
+The default slot renders after the fields and receives the form's live state, so a button
+can react to what the user typed.
+
+**`values`**, nested like your schema:
+
+```vue
+<Form :schema="schema" v-slot="{ values, submitForm }">
+  <button type="button" :disabled="!values.confirm" @click="submitForm()">
+    Submit
+  </button>
+</Form>
+```
+
+**`fields`**, each field's full state (`value`, `errors`, `touched`, `dirty`, `validating`).
+Use it when you need more than the value, like a spinner during an async check:
+
+```vue
+<Form :schema="schema" v-slot="{ fields, submitForm }">
+  <span v-if="fields.email?.validating">Checking email...</span>
+  <button type="button" :disabled="!fields.confirm?.value" @click="submitForm()">
+    Submit
+  </button>
+</Form>
+```
+
+`fields` keys are full dotted paths. A field inside an `address` group is
+`fields['address.city']`, not `fields.address.city`.
+
+The slot also has `submitForm`, `isSubmitting`, `isValid`, the flat `errors`/`touched`/`dirty`
+lookups and every [form action](#formactions).
+
 ## Handling submissions
 
 Calling `submitForm` does this, in order:
@@ -56,6 +89,36 @@ function onInvalid(state: FormState) {
   console.log('Fix these first:', state.fields)
 }
 ```
+
+## Native submit
+
+Add `as="form"` and `<Form>` renders a real `<form>`. A `type="submit"` button submits it, and
+so does pressing Enter in any text input:
+
+```vue
+<Form as="form" :schema="schema" @submit="(values) => submit(values)">
+  <button type="submit">Submit</button>
+</Form>
+```
+
+`<Form>` stops the browser from reloading the page and runs the same flow as `submitForm`.
+While a submit is still running, another Enter or click is ignored, so a fast double press
+sends one request. The form has `novalidate`, so the browser's own validation popups stay
+out of the way of yours.
+
+Without `as`, `<Form>` renders no wrapper element at all, and a `type="submit"` button does
+nothing. Any other tag (`as="div"`, `as="section"`) just wraps the form for styling.
+
+::: warning Don't add `.prevent`
+Write `@submit="submit"`, not `@submit.prevent="submit"`. On a component, Vue's `.prevent`
+calls `preventDefault()` on the handler's first argument, which here is your values object,
+so it throws. `<Form>` already prevents the page reload for you.
+:::
+
+::: tip Other buttons inside `as="form"`
+A `<button>` inside a `<form>` submits by default. Give any button that does something else,
+including one that calls `submitForm()` itself, `type="button"`, or it submits twice.
+:::
 
 ## Submission progress
 

@@ -54,3 +54,17 @@ See [Groups & arrays](/guide/groups-and-arrays.md#array-operations).
 empty by default) and `fields` (the whole field list, defaulting to rendering every
 top-level schema entry in order). Overriding `fields` lets you fully control layout while
 still using the engine underneath. Rare, but there if you need it.
+
+## The default slot
+
+Anything you put directly inside `<Form>` renders after the fields, with the form's state and
+actions as slot props. Buttons usually go here:
+
+```vue
+<Form :schema="schema" v-slot="{ submitForm, isSubmitting }">
+  <button type="button" :disabled="isSubmitting" @click="submitForm()">Save</button>
+</Form>
+```
+
+The full list of props, with examples, is in
+[Handling forms](/guide/handling-forms.md#reading-the-form-in-the-default-slot).

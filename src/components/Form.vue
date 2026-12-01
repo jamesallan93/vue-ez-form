@@ -69,21 +69,34 @@
     </slot>
   </DefineFieldRenderer>
 
-  <slot name="header" />
+  <DefineFormBody>
+    <slot name="header" />
 
-  <slot name="fields">
-    <template v-for="(field, key) in schema.fields" :key="key">
-      <ReuseFieldRenderer :field="field" :field-key="String(key)" />
-    </template>
-  </slot>
+    <slot name="fields">
+      <template v-for="(field, key) in schema.fields" :key="key">
+        <ReuseFieldRenderer :field="field" :field-key="String(key)" />
+      </template>
+    </slot>
 
-  <!-- form-level error: a FormSchema.validate issue that matched no field -->
-  <div v-if="engine.state.formErrors.length">
-    {{ engine.state.formErrors[0] }}
-  </div>
+    <!-- form-level error: a FormSchema.validate issue that matched no field -->
+    <div v-if="engine.state.formErrors.length">
+      {{ engine.state.formErrors[0] }}
+    </div>
 
-  <!-- default slot: buttons and anything else that needs the form's state or actions -->
-  <slot v-bind="slotScope" />
+    <!-- default slot: buttons and anything else that needs the form's state or actions -->
+    <slot v-bind="slotScope" />
+  </DefineFormBody>
+
+  <!-- `as` set: one wrapper element; `as="form"` also handles native submit -->
+  <component
+    :is="as"
+    v-if="as"
+    :novalidate="as === 'form' || undefined"
+    v-on="as === 'form' ? { submit: onNativeSubmit } : {}"
+  >
+    <ReuseFormBody />
+  </component>
+  <ReuseFormBody v-else />
 </template>
 
 <script setup lang="ts">
@@ -112,6 +125,11 @@ interface FormProps {
    * prop (not an emit) so the form can await it and keep `isSubmitting` true meanwhile.
    */
   onSubmit?: SubmitHandler
+  /**
+   * Wraps the form in an element of this tag. Unset (the default) renders no wrapper.
+   * `'form'` renders `<form novalidate>` so a `type="submit"` button or Enter submits.
+   */
+  as?: string
 }
 
 // The `= undefined` defaults stop Vue from casting an absent boolean prop to `false`, so an
@@ -123,6 +141,7 @@ const {
   validateOnBlur = undefined,
   validateOnChange = undefined,
   onSubmit,
+  as,
 } = defineProps<FormProps>()
 
 const globalConfig = inject(EZFORM_CONFIG, undefined)
@@ -166,8 +185,19 @@ const actions = {
   validate: engine.validate,
 }
 
+/**
+ * Native submit of `<Form as="form">`: stop the page navigating, then run the normal submit
+ * flow. A second submit while one is still running (fast double Enter/click) is dropped.
+ */
+function onNativeSubmit(event: Event) {
+  event.preventDefault()
+  if (engine.state.isSubmitting) return
+  void submitForm()
+}
+
 const slotScope = computed(() => ({
   values: engine.values,
+  fields: engine.state.fields,
   errors: engine.errors,
   touched: engine.touched,
   dirty: engine.dirty,
@@ -206,6 +236,9 @@ function arrayIndices(length: number): number[] {
 function joinFieldKey(parent: string, child: string): string {
   return parent ? `${parent}.${child}` : child
 }
+
+// The body is defined once and reused, so it renders the same with or without the `as` wrapper.
+const [DefineFormBody, ReuseFormBody] = createReusableTemplate()
 
 const [DefineFieldRenderer, ReuseFieldRenderer] = createReusableTemplate<{
   field: FieldEntry
