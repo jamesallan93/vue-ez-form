@@ -74,10 +74,12 @@ in array order and stop at the first validator that reports issues.
 - **THEN** `formatCheck` never runs, and only `requiredCheck`'s message appears in `errors`
 
 ### Requirement: Group validation refreshes children before layering cross-field errors
-`validateGroup` SHALL first re-run each direct child's own validation (so prior group-
-contributed errors don't linger), then run the group's own validator and attribute each
-resulting issue to the child named by `path[0]`, or to `state.groupErrors[name]` if the issue
-has no `path`.
+`validateGroup` SHALL first re-run each child's own validation, then run the group's own
+validator and attribute each resulting issue to the field at the issue's full `path` under
+the group (every segment joined, so a nested child is reached), or to
+`state.groupErrors[name]` if the issue has no `path` or no field matches it. A group's
+cross-field errors SHALL be stored apart from each field's own errors and replaced, not
+appended, on every run.
 
 #### Scenario: Repeated group validation doesn't accumulate stale errors
 - **WHEN** `validateGroup(name)` is called twice in a row, and the second call's cross-field
@@ -89,6 +91,10 @@ has no `path`.
   `shipping`)
 - **THEN** the parent group's own `validate` receives that child's actual reconstructed
   value (an object of its own fields) under its key, not `undefined`
+
+#### Scenario: Issue routed to a nested child
+- **WHEN** a group's validator reports an issue with path `['address', 'city']`
+- **THEN** the error lands on `state.fields['<group>.address.city']`
 
 ### Requirement: Submission validates everything before calling the consumer
 `handleSubmit(onValid, onInvalid)` SHALL return a function that: marks `submitAttempted`,
@@ -113,13 +119,19 @@ shape) and SHALL await async validators correctly.
 - **THEN** `field.validating` is `true` until that promise resolves, then `false`
 
 ### Requirement: Reset and programmatic value changes are supported
-`resetForm(values?)` SHALL restore every field to `values` (or its initial value) and clear
-all errors/touched/dirty/submitAttempted state. `setValues(values)` SHALL overwrite field
-values without resetting touched/errors, for silent programmatic prefill.
+`resetForm(state?)` SHALL accept `{ values?, touched?, errors? }`. It SHALL restore every field
+to `state.values` at its path (or, when missing, its initial value with the existing
+precedence), clear all errors/touched/dirty/submitAttempted state, then apply
+`state.touched` as touched flags and `state.errors` as manual errors. `setValues(values)`
+SHALL overwrite field values without resetting touched/errors, for silent programmatic prefill.
 
 #### Scenario: Resetting after a failed submit
 - **WHEN** `resetForm()` is called after a submit attempt left `submitAttempted: true`
 - **THEN** `submitAttempted` becomes `false` and no field shows an error, even if untouched
+
+#### Scenario: Resetting to new values
+- **WHEN** `resetForm({ values: { email: 'a@b.com', password: '' } })` is called
+- **THEN** `values.email` is `'a@b.com'`, every field is untouched and not dirty against those values
 
 ### Requirement: Dirty-only values are available for submission
 `FormEngine` SHALL expose a `dirtyValues` property, computed from only the fields whose
@@ -217,3 +229,112 @@ under its parent item's own path and recurses through the same operations.
   (checking only the outer length) passes
 - **THEN** `state.arrayErrors` holds the row's error under that row's own path (e.g.
   `matrix.0`), and the outer array's error list stays empty
+
+### Requirement: Function validators receive a validation context
+Every function validator (on a field, group, array, or the form) SHALL be called as
+`validator(value, context)`, where `context` is `{ values, parent, path }`: `values` is the
+whole form's current values, `parent` is the object holding the validated entry (the form's
+values for a top-level entry, the group or array item otherwise), and `path` is the entry's
+full dotted path (`''` for the form). Standard Schema validators SHALL keep being called with
+the value only.
+
+#### Scenario: Sibling inside an array item
+- **WHEN** an array item's `confirm` field validates with `(v, { parent }) => v === parent.password || 'Must match'`
+- **THEN** `parent` is that same item's values, so each row compares with its own password
+
+### Requirement: Form-level validation routes issues by path
+The engine SHALL run `FormSchema.validate` against the whole form's values, attribute each
+issue to the field at its full `path`, and put issues with no path or no matching field in
+`state.formErrors`. `validateAll` SHALL include it, and `isValid` SHALL be `false` while
+`formErrors` is non-empty or any field holds a form-level error.
+
+#### Scenario: Mismatch from a whole-form schema
+- **WHEN** the form-level schema reports `'Passwords must match'` at path `['confirm']`
+- **THEN** `state.fields.confirm.errors` contains that message, alongside the field's own errors
+
+### Requirement: Dependent validators re-run live
+When a field's value changes or it blurs, the engine SHALL re-validate, besides that field:
+every validator whose last run read the changed value through its context, every ancestor
+group and array of the field, and the form-level validator.
+
+#### Scenario: Typing the password re-checks a touched confirmation
+- **WHEN** `confirm` validates with `(v, { values }) => v === values.password || 'Passwords must match'`,
+  `confirm` is touched and currently matches, and the user edits `password`
+- **THEN** `confirm` is re-validated immediately and shows `'Passwords must match'`
+
+### Requirement: Live re-validation waits for interaction
+A dependent field SHALL only re-run live once it is touched or a submit was attempted. A
+group, array, or the form SHALL only re-run live once any field under it is touched or a
+submit was attempted.
+
+#### Scenario: Untouched dependent stays quiet
+- **WHEN** the same form's `confirm` field has not been touched and no submit was attempted,
+  and the user edits `password`
+- **THEN** `confirm` is not re-validated and shows no error
+
+### Requirement: Stale async validation results are discarded
+When a validator runs again before its previous async run settles, the engine SHALL keep only
+the newest run's result.
+
+#### Scenario: Slow earlier run settles last
+- **WHEN** a field's async validator is started twice and the first run resolves after the second
+- **THEN** the field's errors reflect the second run
+
+### Requirement: Reset clears cross-field errors
+`resetForm` SHALL clear `state.formErrors` and every group or form-level error on fields.
+
+#### Scenario: Reset clears form-level errors
+- **WHEN** `resetForm()` is called
+- **THEN** `state.formErrors` is empty and no field holds a group or form-level error
+
+### Requirement: Validation triggers are configurable
+The engine SHALL validate on value change only when the field's resolved `validateOnChange`
+is `true`, and on blur only when its resolved `validateOnBlur` is `true`. Each resolves from
+the field entry, then the form option, then the app-wide config, then `true`. A skipped
+trigger SHALL skip the whole live chain (the field, its dependents, ancestor groups and
+arrays, the form-level validator). Blur SHALL still mark the field touched, and submit SHALL
+always validate everything.
+
+#### Scenario: Form validates on blur only
+- **WHEN** a form sets `validateOnChange: false` and the user types into a touched field
+- **THEN** no validator runs until the field blurs or the form is submitted
+
+#### Scenario: Field override wins
+- **WHEN** the app config sets `validateOnChange: false` and one field sets `validateOnChange: true`
+- **THEN** that field validates while typing and the others don't
+
+### Requirement: Field values and touched flags can be set from code
+The engine SHALL provide `setFieldValue(path, value)`, `setFieldTouched(path, touched)` and
+`setTouched(record)`. `setFieldValue` SHALL update `dirty` and run the change trigger as if the
+user had typed the value. Unknown paths SHALL be ignored.
+
+#### Scenario: Setting one field from a button
+- **WHEN** `setFieldValue('email', 'test')` is called
+- **THEN** `values.email` is `'test'` and the field's dependents re-validate if they are touched
+
+### Requirement: Manual errors can be set from code
+The engine SHALL provide `setFieldError(path, message | undefined)` and `setErrors(record)`.
+A manual error SHALL show before the field's other errors, SHALL be cleared the next time
+that field validates, and `undefined` SHALL clear it at once. A path that names no field
+SHALL add the message to `formErrors`.
+
+#### Scenario: Showing an API error on a field
+- **WHEN** the submit handler calls `setErrors({ email: 'The email has already been taken.' })`
+- **THEN** the email field shows that message, and it disappears once the user edits the email
+
+### Requirement: Flat read-only views of field meta
+The engine SHALL expose `errors` (path → first error), `touched` and `dirty` (path → boolean),
+derived from `state.fields`.
+
+#### Scenario: Reading errors by name
+- **WHEN** the email field has errors `['Invalid email', 'Too short']`
+- **THEN** `errors.email` is `'Invalid email'`
+
+### Requirement: Submit handler receives actions and may be async
+`handleSubmit(onValid)` SHALL call `onValid(values, actions)` where `actions` holds the form
+actions. When `onValid` returns a promise, `isSubmitting` SHALL stay `true` until it settles;
+a rejection SHALL reset `isSubmitting` and propagate.
+
+#### Scenario: Reset after a successful request
+- **WHEN** the submit handler awaits an API call and then calls `actions.resetForm()`
+- **THEN** `isSubmitting` is `true` during the call, and afterwards the form is reset and `isSubmitting` is `false`

@@ -120,13 +120,18 @@ always take precedence over that computed default.
 - **THEN** that one child receives `8`, not the group's computed default
 
 ### Requirement: Imperative access via template ref, no bundled submit UI
-`Form.vue` SHALL expose `submitForm`, `resetForm`, `setValues`, `state`, and `values` via
-`defineExpose`, for a consumer to call from a `ref`. `Form.vue` SHALL NOT render its own
-submit button or any other opinionated UI chrome.
+`Form.vue` SHALL expose via `defineExpose`: `submitForm`, `state`, `values`, `dirtyValues`,
+the flat `errors`/`touched`/`dirty` views, and every form action (`setFieldValue`,
+`setValues`, `setFieldError`, `setErrors`, `setFieldTouched`, `setTouched`, `resetForm`,
+`validate`). `Form.vue` SHALL NOT render its own submit button or any other opinionated UI chrome.
 
 #### Scenario: Triggering submit from an external button
 - **WHEN** a consumer renders `<button @click="formRef.submitForm()">` outside `<Form>`
 - **THEN** that call runs the same submit flow as an internal trigger would
+
+#### Scenario: Setting errors through the ref
+- **WHEN** a consumer calls `formRef.setErrors({ email: 'Taken' })`
+- **THEN** the email field shows `'Taken'`
 
 ### Requirement: Array entries render their items template repeatedly
 `Form.vue` SHALL render an `ArrayFieldEntry` by instantiating its `items` template once per
@@ -157,3 +162,79 @@ recursing through the same array-rendering branch again — no depth limit, no s
 - **THEN** each outer item renders its own nested repeatable list of cells, with its own
   independent Add/Remove controls, verified end-to-end (render, add, remove-with-reindex,
   submit) via a matrix (array of arrays of text) playground example
+
+### Requirement: Form-level errors are displayed
+`Form.vue` SHALL render the first message of `state.formErrors`, after the fields, when it is
+non-empty, mirroring the group-error display.
+
+#### Scenario: Pathless form-level issue
+- **WHEN** the form-level validator reports an issue whose path matches no field
+- **THEN** its message is rendered below the fields
+
+### Requirement: The default slot exposes form state and actions
+`Form.vue` SHALL render a scoped default slot, after the fields and form-level error, whose
+scope holds `values`, `fields` (the live `state.fields`, keyed by full dotted path),
+`errors`, `touched`, `dirty`, `isSubmitting`, `isValid`, `submitForm` and every form action.
+
+#### Scenario: Buttons inside the form
+- **WHEN** a consumer writes `<Form v-slot="{ setFieldValue }"><button @click="setFieldValue('email', 'test')" /></Form>`
+- **THEN** clicking the button sets the email field to `'test'`
+
+#### Scenario: Disabling a button on a field's state
+- **WHEN** a consumer writes `<Form v-slot="{ fields }"><button :disabled="!fields.confirm?.value" /></Form>`
+- **THEN** the button is enabled as soon as the `confirm` field has a value
+
+#### Scenario: Disabling a button on a value
+- **WHEN** a consumer writes `<Form v-slot="{ values }"><button :disabled="!values.confirm" /></Form>`
+- **THEN** the button follows the `confirm` value live
+
+#### Scenario: Submitting from the slot
+- **WHEN** a consumer writes `<Form v-slot="{ submitForm }"><button type="button" @click="submitForm()" /></Form>`
+- **THEN** clicking it runs the same submit flow as `formRef.submitForm()`
+
+### Requirement: Validation trigger props
+`Form.vue` SHALL accept `validateOnBlur` and `validateOnChange` props, passed to the engine as
+the form-level setting, and `EzFormConfig` SHALL accept the same keys as the app-wide setting.
+
+#### Scenario: App-wide blur-only validation
+- **WHEN** `createEzForm({ components, validateOnChange: false })` is installed
+- **THEN** every form validates on blur and submit only, unless a form or field overrides it
+
+### Requirement: Submit listener receives actions and is awaited
+`Form.vue` SHALL accept the submit handler as an `onSubmit` prop (so `@submit` works), call
+it with `(values, actions)`, and await it when it returns a promise, keeping `isSubmitting`
+true meanwhile.
+
+#### Scenario: Reset inside the submit handler
+- **WHEN** `<Form @submit="(values, { resetForm }) => { save(values); resetForm() }">` is submitted validly
+- **THEN** the handler gets the values and resetting from inside it works
+
+### Requirement: Optional wrapper element through `as`
+`Form.vue` SHALL accept an optional `as` prop. Without it, it SHALL render with no wrapper
+element, as before. With it, it SHALL render the fields, the form-level error and the default
+slot inside an element of that tag.
+
+#### Scenario: No `as`
+- **WHEN** `<Form :schema="schema">` renders
+- **THEN** the output has no wrapper element around the fields
+
+#### Scenario: Plain wrapper
+- **WHEN** `<Form as="div">` renders and a `type="submit"` button inside it is clicked
+- **THEN** everything sits inside one `<div>` and no submit runs
+
+### Requirement: `as="form"` handles native submit
+With `as="form"`, `Form.vue` SHALL render `<form novalidate>`, and on its native `submit`
+event SHALL call `preventDefault()` and run `submitForm`, unless `isSubmitting` is `true`, in
+which case the event SHALL be prevented and ignored.
+
+#### Scenario: Submit button
+- **WHEN** `<Form as="form" @submit="submit"><button type="submit">Send</button></Form>` is valid and the button is clicked
+- **THEN** `submit` is called with `(values, actions)` and the page does not navigate
+
+#### Scenario: Enter key
+- **WHEN** the user presses Enter in a text input inside `<Form as="form">`
+- **THEN** the form submits the same way
+
+#### Scenario: Double submit
+- **WHEN** the user submits again while an async submit handler is still running
+- **THEN** the handler is not called a second time

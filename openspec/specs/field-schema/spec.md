@@ -48,8 +48,9 @@ component implementation.
 
 ### Requirement: Validation is validator-agnostic
 `FieldValidator` SHALL accept either a Standard Schema-compliant object (zod, valibot, yup,
-etc. via `@standard-schema/spec`) or a plain function `(value) => string | true`. EzForm
-SHALL NOT depend on, import, or special-case any specific validation library.
+etc. via `@standard-schema/spec`) or a plain function
+`(value, context: ValidationContext) => string | true`. EzForm SHALL NOT depend on, import,
+or special-case any specific validation library.
 
 #### Scenario: Using a zod schema as a field validator
 - **WHEN** a field's `validate` is a zod schema instance
@@ -59,6 +60,11 @@ SHALL NOT depend on, import, or special-case any specific validation library.
 #### Scenario: Using a plain function as a field validator
 - **WHEN** a field's `validate` is `(value) => value ? true : 'Required'`
 - **THEN** the engine calls it directly and treats a non-`true` return as a single error message
+
+#### Scenario: A function validator reads another field
+- **WHEN** a field's `validate` is `(value, { values }) => value === values.password || 'Passwords must match'`
+- **THEN** `values` holds the whole form's current values, so the check compares against the
+  live `password` value
 
 ### Requirement: Required is explicit, never inferred
 `InputFieldEntry.required` SHALL be a plain boolean stated directly by the developer.
@@ -109,3 +115,20 @@ precedence, highest first: `FormEngineOptions.initialValues` → `FormSchema.def
 - **WHEN** a field has both `defaultValue: 'fallback'` and an `initialValues` entry of
   `'from caller'`
 - **THEN** that field starts as `'from caller'`
+
+### Requirement: The schema can carry a form-level validator
+`FormSchema` SHALL accept an optional `validate` (`FieldValidator | FieldValidator[]`) that
+runs against the whole form's values, in the same nested shape as `values`.
+
+#### Scenario: Whole-form schema
+- **WHEN** a schema declares `validate: yup.object({ password: string(), confirm: string().oneOf([yup.ref('password')]) })`
+- **THEN** the form validates with that object schema as-is, and the fields stay flat in
+  `values` (no group needed)
+
+### Requirement: Input entries can override validation triggers
+`InputFieldEntry` SHALL accept optional `validateOnBlur` and `validateOnChange` booleans that
+override the form's and the app's setting for that field only.
+
+#### Scenario: Async check only on blur
+- **WHEN** a field declares `validateOnChange: false` and the form uses the defaults
+- **THEN** typing in it does not validate it, and blurring it does
