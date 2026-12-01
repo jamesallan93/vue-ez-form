@@ -1,7 +1,58 @@
 import type { FormState } from './form-state'
+import type { ValidationTriggers } from './field'
+
+/**
+ * What `resetForm` resets to. Every key is optional; with no argument the form goes back to
+ * its initial values with nothing touched and no errors.
+ */
+export interface ResetFormState {
+  /**
+   * The values to reset to, shaped like `values`. They also become the new baseline that
+   * `dirty` compares against. A missing path falls back to the field's default value.
+   */
+  values?: Record<string, unknown>
+  /** Touched flags to set after the reset, keyed by field path (e.g. `{ email: true }`). */
+  touched?: Record<string, boolean>
+  /** Errors to show after the reset, keyed by field path, same as `setErrors`. */
+  errors?: Record<string, string | undefined>
+}
+
+/**
+ * Everything you can do to a form from code. Available on the engine, on the `<Form>`
+ * template ref, in `<Form>`'s default slot, and as the submit handler's second argument.
+ * Field paths are full dotted paths, e.g. `email`, `address.city`, `items.0.title`.
+ */
+export interface FormActions {
+  /** Sets one field's value, as if the user typed it (updates `dirty`, runs change validation). */
+  setFieldValue(path: string, value: unknown): void
+  /** Sets several values at once from a nested object, silently (no validation, errors kept). */
+  setValues(values: Record<string, unknown>): void
+  /**
+   * Shows `message` on a field (e.g. an error from your API), before its other errors. It is
+   * cleared the next time that field validates; `undefined` clears it now. A path that
+   * matches no field adds the message to `formErrors` instead.
+   */
+  setFieldError(path: string, message: string | undefined): void
+  /** `setFieldError` for several fields at once, keyed by path. */
+  setErrors(errors: Record<string, string | undefined>): void
+  /** Marks a field touched (its errors start showing) or untouched. */
+  setFieldTouched(path: string, touched: boolean): void
+  /** `setFieldTouched` for several fields at once, keyed by path. */
+  setTouched(touched: Record<string, boolean>): void
+  /** Resets values, touched flags, errors and submit state. See {@link ResetFormState}. */
+  resetForm(state?: ResetFormState): void
+  /** Validates the whole form now and returns whether it is valid. */
+  validate(): Promise<boolean>
+}
+
+/**
+ * Called with the form's values once a submit passes validation. Return a promise to keep
+ * `isSubmitting` true until your request finishes.
+ */
+export type SubmitHandler = (values: Record<string, unknown>, actions: FormActions) => void | Promise<void>
 
 /** Options accepted when starting the form engine for a schema. */
-export interface FormEngineOptions {
+export interface FormEngineOptions extends ValidationTriggers {
   /**
    * Initial values, shaped like the schema itself (nested objects for groups, real arrays
    * for `ArrayFieldEntry`, e.g. `{ specialties: [{ title: 'js', duration: 6 }] }`), not a
@@ -16,7 +67,7 @@ export interface FormEngineOptions {
  * mutates it. This is the one place EzForm calls into the user's validators. Nothing above
  * this layer (the renderer, the rendered components) ever touches a validator directly.
  */
-export interface FormEngine {
+export interface FormEngine extends FormActions {
   /** The engine's live, reactive state: per-field state, group errors, and submit flags. */
   state: FormState
   /**
@@ -81,18 +132,13 @@ export interface FormEngine {
   validateAll(): Promise<boolean>
   /**
    * Builds a submit handler: marks `submitAttempted`, runs `validateAll`, then calls
-   * `onValid` with the reconstructed nested `values` if valid, or `onInvalid` with the
-   * current state otherwise. Mirrors the `update:modelValue` / `errors` emit pattern from
-   * the original `Form.vue`, but validator-agnostic.
+   * `onValid(values, actions)` if valid (awaiting it, with `isSubmitting` true meanwhile), or
+   * `onInvalid` with the current state otherwise.
    */
   handleSubmit(
-    onValid: (values: Record<string, unknown>) => void,
+    onValid: SubmitHandler,
     onInvalid?: (state: FormState) => void,
   ): () => Promise<void>
-  /** Resets every field to `values` (or its initial value), clearing errors/touched/dirty. */
-  resetForm(values?: Record<string, unknown>): void
-  /** Overwrites field values without resetting touched/errors, for programmatic prefill. */
-  setValues(values: Record<string, unknown>): void
   /**
    * The current value of every field, reconstructed into the same nested shape as
    * `initialValues` (real arrays for array fields, nested objects for groups), never the
@@ -105,4 +151,10 @@ export interface FormEngine {
    * partial-update submits (e.g. a PATCH that shouldn't overwrite untouched fields).
    */
   dirtyValues: Record<string, unknown>
+  /** Each field's first error, keyed by path; fields without errors are left out. */
+  errors: Record<string, string>
+  /** Each field's touched flag, keyed by path. */
+  touched: Record<string, boolean>
+  /** Each field's dirty flag, keyed by path. */
+  dirty: Record<string, boolean>
 }

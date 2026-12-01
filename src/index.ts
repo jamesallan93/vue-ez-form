@@ -13,8 +13,15 @@ export type {
     InputFieldEntry,
     StaticFieldEntry,
     ValidationContext,
+    ValidationTriggers,
 } from './types/field'
 export type { FieldBinding, FieldState, NativeFieldBinding } from './types/field-state'
 export type { FormState } from './types/form-state'
-export type { FormEngine, FormEngineOptions } from './types/form-engine'
+export type {
+    FormActions,
+    FormEngine,
+    FormEngineOptions,
+    ResetFormState,
+    SubmitHandler,
+} from './types/form-engine'
 export type { EzFormConfig } from './types/ez-form-config'

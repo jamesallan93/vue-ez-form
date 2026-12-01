@@ -7,13 +7,28 @@
 | `schema` | `FormSchema` | yes |
 | `componentMap` | `Record<string, Component>` | no, see [Global config](/guide/global-config.md) |
 | `initialValues` | `Record<string, unknown>` | no, see [Default values](/guide/default-values.md) |
+| `validateOnBlur` | `boolean` | no, see [When validation runs](/guide/validation.md#when-validation-runs) |
+| `validateOnChange` | `boolean` | no, see [When validation runs](/guide/validation.md#when-validation-runs) |
 
 ## Events
 
-| Event | Payload |
+| Event | Arguments |
 |---|---|
-| `submit` | `Record<string, unknown>`: the full reconstructed values, once every field/group/array passes |
-| `invalid` | `FormState`: the current state, once at least one field/group/array fails |
+| `submit` | `(values, actions)`: the values once everything passes, plus the [form actions](/guide/handling-forms.md#formactions). Return a promise to keep `isSubmitting` true until it settles. |
+| `invalid` | `(state)`: the current `FormState`, once something fails |
+
+## Default slot
+
+The default slot renders after the fields. Its props are the
+[form actions](/guide/handling-forms.md#formactions) plus `values`, `errors`, `touched`,
+`dirty`, `isSubmitting`, `isValid` and `submitForm`:
+
+```vue
+<Form :schema="schema" @submit="onSubmit" v-slot="{ submitForm, isSubmitting, setFieldValue }">
+  <button type="button" @click="setFieldValue('email', 'test@example.com')">Fill email</button>
+  <button type="button" :disabled="isSubmitting" @click="submitForm">Submit</button>
+</Form>
+```
 
 ## Exposed (via a template `ref`)
 
@@ -21,15 +36,22 @@
 yourself:
 
 ```ts
-interface FormExposed {
+interface FormExposed extends FormActions {
   submitForm(): Promise<void>
-  resetForm(values?: Record<string, unknown>): void
-  setValues(values: Record<string, unknown>): void
   state: FormState           // reactive, read directly in a template
   values: Record<string, unknown>
   dirtyValues: Record<string, unknown> // only the fields whose value differs from its seed
+  errors: Record<string, string>       // first error per field, by path
+  touched: Record<string, boolean>
+  dirty: Record<string, boolean>
 }
 ```
+
+See [Handling forms](/guide/handling-forms.md) for what each action does, with examples.
+
+::: warning Changed in 0.0.8
+`resetForm({ email: 'x' })` is now `resetForm({ values: { email: 'x' } })`.
+:::
 
 ```vue
 <script setup lang="ts">
@@ -123,18 +145,6 @@ already hands it over as `values` alongside `field`/`binding`:
 
 ## `FormState`
 
-```ts
-interface FormState {
-  fields: Record<string, FieldState>     // value, errors, touched, dirty, validating
-  groupErrors: Record<string, string[]>
-  formErrors: string[]                   // FormSchema.validate issues that matched no field
-  arrayLengths: Record<string, number>
-  arrayErrors: Record<string, string[]>
-  submitAttempted: boolean
-  isSubmitting: boolean
-  isValid: boolean
-}
-```
-
-Every key in `fields`/`groupErrors`/etc. is the full dotted path from the schema root,
-like `shipping.address.street` or `specialties.0.title`, never a flat, unqualified name.
+Documented with comments in [Handling forms](/guide/handling-forms.md#formstate). Every
+key in `fields`/`groupErrors`/etc. is the full dotted path from the schema root, like
+`shipping.address.street` or `specialties.0.title`, never a flat, unqualified name.

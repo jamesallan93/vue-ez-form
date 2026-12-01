@@ -11,7 +11,7 @@ import type {
 } from '../types/field'
 import type { FieldBinding, NativeFieldBinding } from '../types/field-state'
 import type { FormState } from '../types/form-state'
-import type { FormEngine, FormEngineOptions } from '../types/form-engine'
+import type { FormActions, FormEngine, FormEngineOptions, ResetFormState, SubmitHandler } from '../types/form-engine'
 
 interface NormalizedIssue {
     message: string
@@ -165,6 +165,8 @@ function rewritePath(path: string, oldPrefix: string, newPrefix: string): string
 
 export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {}): FormEngine {
     const initialValues = options.initialValues ?? {}
+    /** What `dirty` compares against: the initial values, or the values of the last `resetForm({ values })`. */
+    let baselineValues: Record<string, unknown> = initialValues
 
     const fieldEntries = new Map<string, InputFieldEntry>()
     const groupEntries = new Map<string, GroupFieldEntry>()
@@ -180,6 +182,8 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
     const dependencies = new Map<string, Set<string>>()
     /** Latest run number per target, so a slow stale async run never overwrites a newer result. */
     const runTokens = new Map<string, number>()
+    /** Errors set from code (`setFieldError`), shown first and cleared on the field's next validation. */
+    const manualErrors = new Map<string, string>()
 
     const state = reactive<FormState>({
         fields: {},
@@ -270,7 +274,12 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         const field = state.fields[path]
         if (!field) return
         const cross = crossErrors.get(path)
-        field.errors = [...(ownErrors.get(path) ?? []), ...(cross ? [...cross.values()].flat() : [])]
+        const manual = manualErrors.get(path)
+        field.errors = [
+            ...(manual !== undefined ? [manual] : []),
+            ...(ownErrors.get(path) ?? []),
+            ...(cross ? [...cross.values()].flat() : []),
+        ]
     }
 
     /**
@@ -286,6 +295,14 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
             if (newPrefix !== null) movedOwn.push([rewritePath(path, oldPrefix, newPrefix)!, errors])
         }
         for (const [path, errors] of movedOwn) ownErrors.set(path, errors)
+
+        const movedManual: [string, string][] = []
+        for (const [path, message] of [...manualErrors]) {
+            if (!isUnderPath(path, oldPrefix)) continue
+            manualErrors.delete(path)
+            if (newPrefix !== null) movedManual.push([rewritePath(path, oldPrefix, newPrefix)!, message])
+        }
+        for (const [path, message] of movedManual) manualErrors.set(path, message)
 
         const movedCross: [string, Map<string, string[]>][] = []
         for (const [path, sources] of [...crossErrors]) {
@@ -583,6 +600,7 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         if (!isLatest()) return
         recordDependencies(key, reads)
         ownErrors.set(name, issues.map((issue) => issue.message))
+        manualErrors.delete(name)
         syncFieldErrors(name)
         field.validating = false
     }
@@ -726,6 +744,28 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         await Promise.all([...targets].map(runTargetIfActive))
     }
 
+    /** Resolves a field's trigger: field entry, then form option (already merged with the app config), then `true`. */
+    function triggerEnabled(name: string, trigger: 'validateOnBlur' | 'validateOnChange'): boolean {
+        return fieldEntries.get(name)?.[trigger] ?? options[trigger] ?? true
+    }
+
+    /** A field's value changed (typed, or set from code): update dirty, then validate if enabled. */
+    function handleValueChange(name: string, value: unknown) {
+        const field = state.fields[name]
+        if (!field) return
+        field.value = value
+        field.dirty = value !== resolveFieldSeed(name, baselineValues)
+        if (triggerEnabled(name, 'validateOnChange')) void revalidateAfterChange(name)
+    }
+
+    /** A field lost focus: it is touched from now on, then validate if enabled. */
+    function handleBlur(name: string) {
+        const field = state.fields[name]
+        if (!field) return
+        field.touched = true
+        if (triggerEnabled(name, 'validateOnBlur')) void revalidateAfterChange(name)
+    }
+
     function getFieldBinding<T = unknown>(name: string): FieldBinding<T> {
         const field = state.fields[name]
         if (!field) {
@@ -734,15 +774,8 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         return {
             modelValue: field.value as T,
             error: field.touched || state.submitAttempted ? field.errors[0] : undefined,
-            'onUpdate:modelValue': (value: T) => {
-                field.value = value
-                field.dirty = value !== resolveFieldSeed(name, initialValues)
-                void revalidateAfterChange(name)
-            },
-            onBlur: () => {
-                field.touched = true
-                void revalidateAfterChange(name)
-            },
+            'onUpdate:modelValue': (value: T) => handleValueChange(name, value),
+            onBlur: () => handleBlur(name),
         }
     }
 
@@ -760,38 +793,32 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         return {
             value: field.value as string,
             name,
-            onInput: (event: Event) => {
-                const value = (event.target as HTMLInputElement).value
-                field.value = value
-                field.dirty = value !== resolveFieldSeed(name, initialValues)
-                void revalidateAfterChange(name)
-            },
-            onBlur: () => {
-                field.touched = true
-                void revalidateAfterChange(name)
-            },
+            onInput: (event: Event) => handleValueChange(name, (event.target as HTMLInputElement).value),
+            onBlur: () => handleBlur(name),
         }
     }
 
-    function handleSubmit(
-        onValid: (values: Record<string, unknown>) => void,
-        onInvalid?: (state: FormState) => void,
-    ) {
+    function handleSubmit(onValid: SubmitHandler, onInvalid?: (state: FormState) => void) {
         return async () => {
             state.submitAttempted = true
             state.isSubmitting = true
-            const valid = await validateAll()
-            if (valid) {
-                onValid(values.value)
-            } else {
-                onInvalid?.(state)
+            try {
+                const valid = await validateAll()
+                if (valid) {
+                    await onValid(values.value, actions)
+                } else {
+                    onInvalid?.(state)
+                }
+            } finally {
+                state.isSubmitting = false
             }
-            state.isSubmitting = false
         }
     }
 
-    function resetForm(nextValues?: Record<string, unknown>) {
-        const source = nextValues ?? initialValues
+    function resetForm(nextState: ResetFormState = {}) {
+        // New values become the baseline for later resets and for `dirty`, like fresh initial values.
+        if (nextState.values) baselineValues = nextState.values
+        const source = baselineValues
 
         // Resize every array back to match the target source's length before resetting
         // field values, so add/remove calls made since setup don't leave stale extra (or
@@ -827,6 +854,7 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         }
         state.formErrors = []
         ownErrors.clear()
+        manualErrors.clear()
         crossErrors.clear()
         // Dropping the tokens turns any validation still in flight into a discarded stale run.
         runTokens.clear()
@@ -836,6 +864,36 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         state.submitAttempted = false
         state.isSubmitting = false
         state.isValid = true
+
+        if (nextState.touched) setTouched(nextState.touched)
+        if (nextState.errors) setErrors(nextState.errors)
+    }
+
+    function setFieldValue(path: string, value: unknown) {
+        handleValueChange(path, value)
+    }
+
+    function setFieldError(path: string, message: string | undefined) {
+        if (!state.fields[path]) {
+            if (message !== undefined) state.formErrors = [...state.formErrors, message]
+            return
+        }
+        if (message === undefined) manualErrors.delete(path)
+        else manualErrors.set(path, message)
+        syncFieldErrors(path)
+    }
+
+    function setErrors(errors: Record<string, string | undefined>) {
+        for (const [path, message] of Object.entries(errors)) setFieldError(path, message)
+    }
+
+    function setFieldTouched(path: string, touched: boolean) {
+        const field = state.fields[path]
+        if (field) field.touched = touched
+    }
+
+    function setTouched(touched: Record<string, boolean>) {
+        for (const [path, value] of Object.entries(touched)) setFieldTouched(path, value)
     }
 
     function setValues(nextValues: Record<string, unknown>) {
@@ -845,7 +903,7 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
             const value = getAtPath(nextValues, name)
             if (value === undefined) continue
             field.value = value
-            field.dirty = value !== resolveFieldSeed(name, initialValues)
+            field.dirty = value !== resolveFieldSeed(name, baselineValues)
         }
     }
 
@@ -861,6 +919,30 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
 
     const values = computed<Record<string, unknown>>(() => buildValues(false))
     const dirtyValues = computed<Record<string, unknown>>(() => buildValues(true))
+
+    /** Builds a path-keyed record from each field's state, skipping `undefined` results. */
+    function flatView<T>(pick: (field: FormState['fields'][string]) => T | undefined): Record<string, T> {
+        const result: Record<string, T> = {}
+        for (const [path, field] of Object.entries(state.fields)) {
+            const value = pick(field)
+            if (value !== undefined) result[path] = value
+        }
+        return result
+    }
+    const errors = computed(() => flatView((field) => field.errors[0]))
+    const touched = computed(() => flatView((field) => field.touched))
+    const dirty = computed(() => flatView((field) => field.dirty))
+
+    const actions: FormActions = {
+        setFieldValue,
+        setValues,
+        setFieldError,
+        setErrors,
+        setFieldTouched,
+        setTouched,
+        resetForm,
+        validate: validateAll,
+    }
 
     return {
         state,
@@ -879,13 +961,21 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         replaceArray,
         validateAll,
         handleSubmit,
-        resetForm,
-        setValues,
+        ...actions,
         get values() {
             return values.value
         },
         get dirtyValues() {
             return dirtyValues.value
+        },
+        get errors() {
+            return errors.value
+        },
+        get touched() {
+            return touched.value
+        },
+        get dirty() {
+            return dirty.value
         },
     }
 }

@@ -117,12 +117,56 @@ re-run on every change under them. To avoid flashing errors early, a field only 
 once it has been touched (or after a submit attempt), and a group, array or the form only
 once something inside it has been touched.
 
+For a full, working form built this way, see the
+[signup form example](/guide/example-signup.md).
+
 ::: warning A field-level schema can't see other fields
 `validate: string().oneOf([ref('password')])` on the confirmation field *alone* does not
 work: Standard Schema passes a schema only its own value, so `ref('password')` is always
 `undefined`. EzForm deliberately doesn't special-case any library to work around that. Use
 the form-level `validate` or a context function instead.
 :::
+
+## When validation runs
+
+By default a field validates when its value changes and when it loses focus. Two options
+change that:
+
+| Option | Default | Runs validation on |
+|---|---|---|
+| `validateOnChange` | `true` | every value change (`update:modelValue`, or the native `input` event) |
+| `validateOnBlur` | `true` | the field losing focus |
+
+Set them in three places. The most specific one you set wins:
+
+```ts
+// 1. App-wide, in your config
+createEzForm({ components, validateOnChange: false })
+```
+
+```vue
+<!-- 2. One form -->
+<Form :schema="schema" :validate-on-change="false" />
+```
+
+```ts
+// 3. One field: an email availability check that calls your API only on blur
+email: {
+  type: 'text',
+  name: 'email',
+  validate: emailIsFreeSchema,
+  validateOnChange: false,
+}
+```
+
+A few rules hold whatever you pick:
+
+- Submit always validates everything.
+- Blur always marks the field touched, even with `validateOnBlur: false`.
+- These options decide when validation runs. Errors still only show once a field is touched
+  or the form was submitted.
+- With `validateOnChange: false`, typing in the password no longer re-checks the
+  confirmation either; that happens on blur.
 
 ## The one real gotcha: vee-validate's `toTypedSchema()`
 

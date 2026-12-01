@@ -81,6 +81,9 @@
   <div v-if="engine.state.formErrors.length">
     {{ engine.state.formErrors[0] }}
   </div>
+
+  <!-- default slot: buttons and anything else that needs the form's state or actions -->
+  <slot v-bind="slotScope" />
 </template>
 
 <script setup lang="ts">
@@ -90,15 +93,37 @@ import { distributeColumns } from '../utils/columns'
 import { EZFORM_CONFIG, EZFORM_VALUES } from '../plugin'
 import type { FieldEntry, FormSchema } from '../types/field'
 import type { FormState } from '../types/form-state'
+import type { SubmitHandler } from '../types/form-engine'
 import { createReusableTemplate } from '@vueuse/core'
 
 interface FormProps {
+  /** The fields to render and validate. */
   schema: FormSchema
+  /** Per-form component map, merged over the app-wide one from `createEzForm`. */
   componentMap?: Record<string, Component>
+  /** Starting values, shaped like `values`. */
   initialValues?: Record<string, unknown>
+  /** Validate when a field loses focus. Overrides the app config; a field's own setting wins. */
+  validateOnBlur?: boolean
+  /** Validate while the value changes. Overrides the app config; a field's own setting wins. */
+  validateOnChange?: boolean
+  /**
+   * Called with `(values, actions)` after a valid submit; use it as `@submit`. Declared as a
+   * prop (not an emit) so the form can await it and keep `isSubmitting` true meanwhile.
+   */
+  onSubmit?: SubmitHandler
 }
 
-const { schema, componentMap, initialValues } = defineProps<FormProps>()
+// The `= undefined` defaults stop Vue from casting an absent boolean prop to `false`, so an
+// unset prop falls through to the app config instead of overriding it.
+const {
+  schema,
+  componentMap,
+  initialValues,
+  validateOnBlur = undefined,
+  validateOnChange = undefined,
+  onSubmit,
+} = defineProps<FormProps>()
 
 const globalConfig = inject(EZFORM_CONFIG, undefined)
 
@@ -115,16 +140,42 @@ const resolvedComponentMap = computed<Record<string, Component>>(() => ({
 }))
 
 const emit = defineEmits<{
-  (e: 'submit', values: Record<string, unknown>): void
   (e: 'invalid', state: FormState): void
 }>()
 
-const engine = useFormEngine(schema, { initialValues })
+const engine = useFormEngine(schema, {
+  initialValues,
+  validateOnBlur: validateOnBlur ?? globalConfig?.validateOnBlur,
+  validateOnChange: validateOnChange ?? globalConfig?.validateOnChange,
+})
 
 const submitForm = engine.handleSubmit(
-  (values) => emit('submit', values),
+  (values, actions) => onSubmit?.(values, actions),
   (state) => emit('invalid', state),
 )
+
+/** Everything the default slot and the template ref share. */
+const actions = {
+  setFieldValue: engine.setFieldValue,
+  setValues: engine.setValues,
+  setFieldError: engine.setFieldError,
+  setErrors: engine.setErrors,
+  setFieldTouched: engine.setFieldTouched,
+  setTouched: engine.setTouched,
+  resetForm: engine.resetForm,
+  validate: engine.validate,
+}
+
+const slotScope = computed(() => ({
+  values: engine.values,
+  errors: engine.errors,
+  touched: engine.touched,
+  dirty: engine.dirty,
+  isSubmitting: engine.state.isSubmitting,
+  isValid: engine.state.isValid,
+  submitForm,
+  ...actions,
+}))
 
 const values = computed(() => engine.values)
 
@@ -137,11 +188,13 @@ provide(EZFORM_VALUES, values)
 
 defineExpose({
   submitForm,
-  resetForm: engine.resetForm,
-  setValues: engine.setValues,
+  ...actions,
   state: engine.state,
   values,
   dirtyValues: computed(() => engine.dirtyValues),
+  errors: computed(() => engine.errors),
+  touched: computed(() => engine.touched),
+  dirty: computed(() => engine.dirty),
 })
 
 /** 0-based indices for a v-for over an array field's current length. */

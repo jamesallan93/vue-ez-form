@@ -55,3 +55,18 @@ for `'text'` fields, with no need to repeat the whole map locally.
 
 Nothing changes. `Form.vue` just dispatches purely from its own `componentMap` prop,
 exactly as it did before this capability existed.
+
+## Validation triggers
+
+The config also takes the app-wide defaults for
+[when validation runs](/guide/validation.md#when-validation-runs):
+
+```ts
+export default defineEzFormConfig({
+  components: { text: TextInput },
+  validateOnBlur: true,
+  validateOnChange: false, // check fields when they lose focus, not on every keystroke
+})
+```
+
+A `<Form>` prop or a field's own setting overrides these.

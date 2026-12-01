@@ -66,8 +66,20 @@ export interface GroupFieldEntry {
   validate?: FieldValidator | FieldValidator[]
 }
 
+/**
+ * When live validation runs. Set app-wide (`createEzForm`), per `<Form>`, or per input field;
+ * the most specific one that is defined wins, and both default to `true`. Submit always
+ * validates everything regardless.
+ */
+export interface ValidationTriggers {
+  /** Validate when the field loses focus. */
+  validateOnBlur?: boolean
+  /** Validate when the value changes (`update:modelValue`, or the native `input` event). */
+  validateOnChange?: boolean
+}
+
 /** A real input, dispatched to the user-supplied component for `type` in COMPONENT_MAP. */
-export interface InputFieldEntry {
+export interface InputFieldEntry extends ValidationTriggers {
   /** Field name; also the key used when reading/writing this field's value. */
   name: string
   /** Key into the user-supplied COMPONENT_MAP, selecting which component renders this field. */
