@@ -132,3 +132,11 @@ override the form's and the app's setting for that field only.
 #### Scenario: Async check only on blur
 - **WHEN** a field declares `validateOnChange: false` and the form uses the defaults
 - **THEN** typing in it does not validate it, and blurring it does
+
+### Requirement: Input entries accept an optional id
+`InputFieldEntry` SHALL accept an optional `id` string that overrides the DOM id passed to
+the rendered component.
+
+#### Scenario: Id set in the schema
+- **WHEN** an input entry declares `id: 'signup-email'`
+- **THEN** the rendered component's `id` prop is `'signup-email'`
