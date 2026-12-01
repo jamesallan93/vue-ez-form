@@ -76,6 +76,11 @@
       <ReuseFieldRenderer :field="field" :field-key="String(key)" />
     </template>
   </slot>
+
+  <!-- form-level error: a FormSchema.validate issue that matched no field -->
+  <div v-if="engine.state.formErrors.length">
+    {{ engine.state.formErrors[0] }}
+  </div>
 </template>
 
 <script setup lang="ts">

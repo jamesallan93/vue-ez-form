@@ -1,13 +1,33 @@
 import type { StandardSchemaV1 } from '@standard-schema/spec'
 
 /**
- * Validates a single field's (or group's) value. Accepts any Standard Schema-compliant
- * object (zod, valibot, yup, arktype, ...) so EzForm never depends on a specific
- * validation library, or a plain function returning `true` on success or an error message.
+ * What a function validator receives besides its own value, so it can check other fields
+ * (e.g. a password confirmation). Read-only: validators must stay pure.
+ */
+export interface ValidationContext {
+  /** The whole form's current values, in the same nested shape as the engine's `values`. */
+  values: Record<string, unknown>
+  /**
+   * The object holding the validated entry: the form's values for a top-level entry, or
+   * the enclosing group / array item otherwise. Handy for "match my sibling" rules inside
+   * repeated array items.
+   */
+  parent: unknown
+  /** The validated entry's full dotted path (`''` for the form-level validator). */
+  path: string
+}
+
+/**
+ * Validates a single field's (or group's, array's, or the whole form's) value. Accepts any
+ * Standard Schema-compliant object (zod, valibot, yup, arktype, ...) so EzForm never depends
+ * on a specific validation library, or a plain function returning `true` on success or an
+ * error message. Only a plain function receives the {@link ValidationContext}: Standard
+ * Schema has no channel for other values, so a schema's own cross-field refs (e.g.
+ * `yup.ref`) only work in a group- or form-level `validate`.
  */
 export type FieldValidator =
   | StandardSchemaV1
-  | ((value: unknown) => string | true)
+  | ((value: unknown, context: ValidationContext) => string | true)
 
 /**
  * Column distribution for a field within the 12-column grid. A single number sets the
@@ -127,4 +147,11 @@ export interface FormSchema {
    * separately wire up `initialValues` at each `<Form>` call site.
    */
   defaultValues?: Record<string, unknown>
+  /**
+   * Form-level validator(s), run against the whole form's values (same nested shape as
+   * `values`). Each issue lands on the field at its `path`; an issue with no path, or one
+   * matching no field, goes to `FormState.formErrors`. Lets one whole-form schema (e.g. a
+   * `yup.object` or `z.object` with cross-field rules) validate a flat form.
+   */
+  validate?: FieldValidator | FieldValidator[]
 }

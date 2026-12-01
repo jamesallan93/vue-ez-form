@@ -5,7 +5,7 @@ A field (or group, or array)'s `validate` accepts:
 ```ts
 type FieldValidator =
   | StandardSchemaV1              // zod, valibot, arktype, yup 1.6+, ...
-  | ((value: unknown) => string | true)
+  | ((value: unknown, context: ValidationContext) => string | true)
 ```
 
 Or an array of either, run in order with the **first failure winning** (later validators
@@ -48,6 +48,80 @@ escape hatch for a one-off rule that doesn't need a whole schema library.
 A plain function is *not* awaited. Only a Standard Schema object's `validate` is. If you
 need async validation (an API call, say), use a Standard Schema object (most libraries
 support async refinements), not a plain function that returns a `Promise`.
+:::
+
+## Cross-field validation
+
+Rules like "confirm password must match password" need another field's value. There are
+two ways, and neither needs a group, so your values stay flat.
+
+### One schema for the whole form
+
+Put your library's object schema on the form itself with `FormSchema.validate`. It runs
+against the whole form's values, so the library's own cross-field features (`yup.ref`,
+zod's `.refine` with a `path`, ...) work exactly as they do outside EzForm:
+
+```ts
+import { object, ref, string } from 'yup'
+
+const schema: FormSchema = {
+  fields: {
+    password: { type: 'text', name: 'password', label: 'Password' },
+    password_confirmation: { type: 'text', name: 'password_confirmation', label: 'Confirm password' },
+  },
+  validate: object({
+    password: string().min(8).required(),
+    password_confirmation: string()
+      .oneOf([ref('password')], 'Passwords must match')
+      .required(),
+  }),
+}
+```
+
+Each issue lands on the field at its `path` (here, `password_confirmation`). An issue with no
+path, or one that matches no field, goes to `state.formErrors` and is shown below the fields.
+You can still give individual fields their own `validate` too; both sets of errors show.
+
+### A function that reads other values
+
+A plain function validator gets a second argument:
+
+```ts
+interface ValidationContext {
+  values: Record<string, unknown> // the whole form's current values
+  parent: unknown                 // the object holding this entry (its siblings)
+  path: string                    // this entry's full dotted path
+}
+```
+
+```ts
+password_confirmation: {
+  type: 'text',
+  name: 'password_confirmation',
+  validate: [
+    string().required(),
+    (value, { values }) => value === values.password || 'Passwords must match',
+  ],
+}
+```
+
+Inside an array item, use `parent` to compare with the same row's sibling:
+`(value, { parent }) => value === (parent as { password?: string }).password || 'Must match'`.
+
+### It validates live
+
+You don't wire up dependencies. The engine notes which values each function validator read
+and re-runs it when one of them changes, so editing `password` re-checks
+`password_confirmation` immediately. Form-level, group-level and array-level validators
+re-run on every change under them. To avoid flashing errors early, a field only re-runs
+once it has been touched (or after a submit attempt), and a group, array or the form only
+once something inside it has been touched.
+
+::: warning A field-level schema can't see other fields
+`validate: string().oneOf([ref('password')])` on the confirmation field *alone* does not
+work: Standard Schema passes a schema only its own value, so `ref('password')` is always
+`undefined`. EzForm deliberately doesn't special-case any library to work around that. Use
+the form-level `validate` or a context function instead.
 :::
 
 ## The one real gotcha: vee-validate's `toTypedSchema()`

@@ -127,6 +127,7 @@ already hands it over as `values` alongside `field`/`binding`:
 interface FormState {
   fields: Record<string, FieldState>     // value, errors, touched, dirty, validating
   groupErrors: Record<string, string[]>
+  formErrors: string[]                   // FormSchema.validate issues that matched no field
   arrayLengths: Record<string, number>
   arrayErrors: Record<string, string[]>
   submitAttempted: boolean

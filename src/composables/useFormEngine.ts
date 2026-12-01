@@ -7,6 +7,7 @@ import type {
     FormSchema,
     GroupFieldEntry,
     InputFieldEntry,
+    ValidationContext,
 } from '../types/field'
 import type { FieldBinding, NativeFieldBinding } from '../types/field-state'
 import type { FormState } from '../types/form-state'
@@ -20,9 +21,10 @@ interface NormalizedIssue {
 async function normalizeIssues(
     validator: FieldValidator,
     value: unknown,
+    getContext: () => ValidationContext,
 ): Promise<NormalizedIssue[]> {
     if (typeof validator === 'function') {
-        const result = validator(value)
+        const result = validator(value, getContext())
         return result === true ? [] : [{ message: result }]
     }
 
@@ -38,16 +40,86 @@ function toValidatorList(validate: FieldValidator | FieldValidator[] | undefined
     return Array.isArray(validate) ? validate : [validate]
 }
 
-/** Runs validators in order, stopping at the first one that reports issues. */
+/**
+ * Runs validators in order, stopping at the first one that reports issues. `getContext` is
+ * only called (once) if a function validator actually runs, so a Standard Schema-only chain
+ * never pays for rebuilding the form's values.
+ */
 async function runValidators(
     validate: FieldValidator | FieldValidator[] | undefined,
     value: unknown,
+    getContext: () => ValidationContext,
 ): Promise<NormalizedIssue[]> {
+    let context: ValidationContext | undefined
+    const lazyContext = () => (context ??= getContext())
     for (const validator of toValidatorList(validate)) {
-        const issues = await normalizeIssues(validator, value)
+        const issues = await normalizeIssues(validator, value, lazyContext)
         if (issues.length) return issues
     }
     return []
+}
+
+/** Joins a Standard Schema issue path (keys or `{ key }` segments) into a dotted path. */
+function issuePathToString(path: ReadonlyArray<unknown> | undefined): string {
+    if (!path?.length) return ''
+    return path
+        .map((segment) =>
+            typeof segment === 'object' && segment !== null && 'key' in segment
+                ? String((segment as { key: PropertyKey }).key)
+                : String(segment),
+        )
+        .join('.')
+}
+
+/** The dotted path of the object holding `path` (`''` for a top-level entry). */
+function parentPathOf(path: string): string {
+    const index = path.lastIndexOf('.')
+    return index === -1 ? '' : path.slice(0, index)
+}
+
+/** True when one path is the other, or an ancestor/descendant of it (`''` is the root). */
+function pathsOverlap(a: string, b: string): boolean {
+    if (a === '' || b === '') return true
+    return a === b || a.startsWith(`${b}.`) || b.startsWith(`${a}.`)
+}
+
+/**
+ * Wraps `source` so every property read records its dotted path into `reads`, recursively.
+ * This is how the engine learns, with no config, which values a function validator depends
+ * on (e.g. `values.password`), so it can re-run that validator when one of them changes.
+ */
+function trackReads(source: unknown, basePath: string, reads: Set<string>): unknown {
+    if (source === null || typeof source !== 'object') return source
+    return new Proxy(source as object, {
+        get(target, key, receiver) {
+            const value = Reflect.get(target, key, receiver)
+            if (typeof key !== 'string') return value
+            const path = basePath ? `${basePath}.${key}` : key
+            reads.add(path)
+            return trackReads(value, path, reads)
+        },
+        has(target, key) {
+            if (typeof key === 'string') reads.add(basePath ? `${basePath}.${key}` : key)
+            return Reflect.has(target, key)
+        },
+        ownKeys(target) {
+            // Enumerating (Object.keys, spreading) depends on every key, so on the whole object.
+            reads.add(basePath)
+            return Reflect.ownKeys(target)
+        },
+    })
+}
+
+/** Rewrites a `kind:path` validation-target key from under `oldPrefix` to `newPrefix`. */
+function rewriteTargetKey(key: string, oldPrefix: string, newPrefix: string): string | null {
+    const separator = key.indexOf(':')
+    const rewritten = rewritePath(key.slice(separator + 1), oldPrefix, newPrefix)
+    return rewritten === null ? null : `${key.slice(0, separator)}:${rewritten}`
+}
+
+/** True when a `kind:path` validation-target key's path falls under `prefix`. */
+function targetIsUnder(key: string, prefix: string): boolean {
+    return isUnderPath(key.slice(key.indexOf(':') + 1), prefix)
 }
 
 function joinPath(prefix: string, key: string): string {
@@ -98,9 +170,21 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
     const groupEntries = new Map<string, GroupFieldEntry>()
     const arrayEntries = new Map<string, ArrayFieldEntry>()
 
+    // Validation bookkeeping, deliberately non-reactive. Keys of the form `kind:path`
+    // (`field:email`, `group:address`, `array:items`, `form:`) name a validation target.
+    /** Each field's errors from its own `validate`, kept apart from cross-field errors. */
+    const ownErrors = new Map<string, string[]>()
+    /** Errors a group or the form attributed to a field: field path → target key → messages. */
+    const crossErrors = new Map<string, Map<string, string[]>>()
+    /** The value paths each target's function validators read through their context on their last run. */
+    const dependencies = new Map<string, Set<string>>()
+    /** Latest run number per target, so a slow stale async run never overwrites a newer result. */
+    const runTokens = new Map<string, number>()
+
     const state = reactive<FormState>({
         fields: {},
         groupErrors: {},
+        formErrors: [],
         arrayLengths: {},
         arrayErrors: {},
         submitAttempted: false,
@@ -181,8 +265,68 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         return fieldEntries.get(path)?.defaultValue
     }
 
+    /** Writes a field's visible `errors`: its own errors first, then any cross-field ones. */
+    function syncFieldErrors(path: string) {
+        const field = state.fields[path]
+        if (!field) return
+        const cross = crossErrors.get(path)
+        field.errors = [...(ownErrors.get(path) ?? []), ...(cross ? [...cross.values()].flat() : [])]
+    }
+
+    /**
+     * Moves (or, with `newPrefix` null, drops) every piece of validation bookkeeping under
+     * `oldPrefix`, alongside the field state `moveSubtree`/`deregisterUnder` move. Pending
+     * runs for those targets lose their token, so their late results are discarded.
+     */
+    function remapValidation(oldPrefix: string, newPrefix: string | null) {
+        const movedOwn: [string, string[]][] = []
+        for (const [path, errors] of [...ownErrors]) {
+            if (!isUnderPath(path, oldPrefix)) continue
+            ownErrors.delete(path)
+            if (newPrefix !== null) movedOwn.push([rewritePath(path, oldPrefix, newPrefix)!, errors])
+        }
+        for (const [path, errors] of movedOwn) ownErrors.set(path, errors)
+
+        const movedCross: [string, Map<string, string[]>][] = []
+        for (const [path, sources] of [...crossErrors]) {
+            const rekeyed = new Map<string, string[]>()
+            for (const [source, messages] of sources) {
+                if (!targetIsUnder(source, oldPrefix)) rekeyed.set(source, messages)
+                else if (newPrefix !== null) rekeyed.set(rewriteTargetKey(source, oldPrefix, newPrefix)!, messages)
+            }
+            if (isUnderPath(path, oldPrefix)) {
+                crossErrors.delete(path)
+                if (newPrefix !== null) movedCross.push([rewritePath(path, oldPrefix, newPrefix)!, rekeyed])
+            } else {
+                crossErrors.set(path, rekeyed)
+            }
+        }
+        for (const [path, sources] of movedCross) crossErrors.set(path, sources)
+        // A dropped group/form source may have been feeding errors to a field that stays.
+        if (newPrefix === null) for (const path of crossErrors.keys()) syncFieldErrors(path)
+
+        const movedDependencies: [string, Set<string>][] = []
+        for (const [key, reads] of [...dependencies]) {
+            const rewrittenReads = new Set(
+                [...reads].map((read) => (newPrefix === null ? read : (rewritePath(read, oldPrefix, newPrefix) ?? read))),
+            )
+            if (targetIsUnder(key, oldPrefix)) {
+                dependencies.delete(key)
+                if (newPrefix !== null) movedDependencies.push([rewriteTargetKey(key, oldPrefix, newPrefix)!, rewrittenReads])
+            } else {
+                dependencies.set(key, rewrittenReads)
+            }
+        }
+        for (const [key, reads] of movedDependencies) dependencies.set(key, reads)
+
+        for (const key of [...runTokens.keys()]) {
+            if (targetIsUnder(key, oldPrefix)) runTokens.delete(key)
+        }
+    }
+
     /** Walks every registered entry whose path falls under `prefix` and discards its state. */
     function deregisterUnder(prefix: string) {
+        remapValidation(prefix, null)
         for (const key of [...fieldEntries.keys()]) {
             if (isUnderPath(key, prefix)) {
                 fieldEntries.delete(key)
@@ -206,6 +350,7 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
 
     /** Moves every registered entry whose path falls under `oldPrefix` to the same path under `newPrefix`. */
     function moveSubtree(oldPrefix: string, newPrefix: string) {
+        remapValidation(oldPrefix, newPrefix)
         for (const key of [...fieldEntries.keys()]) {
             const newKey = rewritePath(key, oldPrefix, newPrefix)
             if (!newKey) continue
@@ -361,53 +506,139 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         }
     }
 
+    /** Starts a new run for `key`; the returned check says whether it is still the latest. */
+    function beginRun(key: string): () => boolean {
+        const token = (runTokens.get(key) ?? 0) + 1
+        runTokens.set(key, token)
+        return () => runTokens.get(key) === token
+    }
+
+    /**
+     * Builds the context a function validator receives for the entry at `path`, wrapping
+     * `values` and `parent` so every value the validator reads is recorded into `reads`.
+     */
+    function buildContext(path: string, reads: Set<string>): ValidationContext {
+        const values = buildValues(false)
+        const parentPath = parentPathOf(path)
+        const parent = parentPath ? getAtPath(values, parentPath) : values
+        return {
+            values: trackReads(values, '', reads) as Record<string, unknown>,
+            parent: trackReads(parent, parentPath, reads),
+            path,
+        }
+    }
+
+    /** Remembers what a target's function validators read on this run (or forgets it). */
+    function recordDependencies(key: string, reads: Set<string>) {
+        if (reads.size) dependencies.set(key, reads)
+        else dependencies.delete(key)
+    }
+
+    /**
+     * Splits issues reported against the entry at `basePath`: those whose full path names a
+     * field become that field's cross-field errors, the rest come back as plain messages.
+     */
+    function routeIssues(basePath: string, issues: NormalizedIssue[]) {
+        const routed = new Map<string, string[]>()
+        const unrouted: string[] = []
+        for (const issue of issues) {
+            const relative = issuePathToString(issue.path)
+            const fieldPath = relative ? joinPath(basePath, relative) : ''
+            if (fieldPath && state.fields[fieldPath]) {
+                routed.set(fieldPath, [...(routed.get(fieldPath) ?? []), issue.message])
+            } else {
+                unrouted.push(issue.message)
+            }
+        }
+        return { routed, unrouted }
+    }
+
+    /** Replaces every cross-field error `source` previously gave any field with `routed`. */
+    function applyCrossErrors(source: string, routed: Map<string, string[]>) {
+        const affected = new Set<string>(routed.keys())
+        for (const [path, sources] of crossErrors) {
+            if (sources.delete(source)) affected.add(path)
+        }
+        for (const [path, messages] of routed) {
+            let sources = crossErrors.get(path)
+            if (!sources) crossErrors.set(path, (sources = new Map()))
+            sources.set(source, messages)
+        }
+        for (const path of affected) {
+            if (crossErrors.get(path)?.size === 0) crossErrors.delete(path)
+            syncFieldErrors(path)
+        }
+    }
+
     async function validateField(name: string): Promise<void> {
         const entry = fieldEntries.get(name)
         const field = state.fields[name]
         if (!entry || !field) return
 
+        const key = `field:${name}`
+        const isLatest = beginRun(key)
+        const reads = new Set<string>()
         field.validating = true
-        const issues = await runValidators(entry.validate, field.value)
-        field.errors = issues.map((issue) => issue.message)
+        const issues = await runValidators(entry.validate, field.value, () => buildContext(name, reads))
+        if (!isLatest()) return
+        recordDependencies(key, reads)
+        ownErrors.set(name, issues.map((issue) => issue.message))
+        syncFieldErrors(name)
         field.validating = false
+    }
+
+    /** Runs only a group's own cross-field validator (children untouched). */
+    async function runGroupValidator(name: string): Promise<void> {
+        const entry = groupEntries.get(name)
+        if (!entry) return
+
+        const key = `group:${name}`
+        const isLatest = beginRun(key)
+        const reads = new Set<string>()
+        // Reconstructed from the full values tree (not just direct field children) so a
+        // nested group or array child carries its real value into the cross-field check.
+        const values = (getAtPath(buildValues(false), name) ?? {}) as Record<string, unknown>
+        const issues = await runValidators(entry.validate, values, () => buildContext(name, reads))
+        if (!isLatest()) return
+        recordDependencies(key, reads)
+        const { routed, unrouted } = routeIssues(name, issues)
+        applyCrossErrors(key, routed)
+        state.groupErrors[name] = unrouted
     }
 
     async function validateGroup(name: string): Promise<void> {
         const entry = groupEntries.get(name)
         if (!entry) return
 
-        const childKeys = Object.keys(entry.fields)
-        // Refresh each direct child's own errors first, so group issues layer on top of a
-        // clean slate instead of accumulating across repeated validateGroup calls. A child
-        // that is itself a group or array is refreshed the same way, recursively.
-        for (const childKey of childKeys) {
+        // Refresh each direct child's own validation first, so calling validateGroup alone
+        // also leaves every child's own errors current. A child that is itself a group or
+        // array is refreshed the same way, recursively.
+        for (const childKey of Object.keys(entry.fields)) {
             const childPath = joinPath(name, childKey)
             if (state.fields[childPath]) await validateField(childPath)
             if (groupEntries.has(childPath)) await validateGroup(childPath)
             if (arrayEntries.has(childPath)) await validateArray(childPath)
         }
+        await runGroupValidator(name)
+    }
 
-        // Reconstructed from the full values tree (not just direct field children) so a
-        // nested group or array child carries its real value into the cross-field check.
-        const values = (getAtPath(buildValues(false), name) ?? {}) as Record<string, unknown>
+    /** Runs only an array's whole-value validator (items untouched). */
+    async function runArrayValidator(path: string): Promise<void> {
+        const entry = arrayEntries.get(path)
+        if (!entry) return
 
-        const issues = await runValidators(entry.validate, values)
-        const groupMessages: string[] = []
-        for (const issue of issues) {
-            const childKey = issue.path?.[0] !== undefined ? String(issue.path[0]) : undefined
-            const childField = childKey ? state.fields[joinPath(name, childKey)] : undefined
-            if (childField) {
-                childField.errors.push(issue.message)
-            } else {
-                groupMessages.push(issue.message)
-            }
-        }
-        state.groupErrors[name] = groupMessages
+        const key = `array:${path}`
+        const isLatest = beginRun(key)
+        const reads = new Set<string>()
+        const value = getAtPath(buildValues(false), path)
+        const issues = await runValidators(entry.validate, value, () => buildContext(path, reads))
+        if (!isLatest()) return
+        recordDependencies(key, reads)
+        state.arrayErrors[path] = issues.map((issue) => issue.message)
     }
 
     async function validateArray(path: string): Promise<void> {
-        const entry = arrayEntries.get(path)
-        if (!entry) return
+        if (!arrayEntries.has(path)) return
 
         const length = state.arrayLengths[path] ?? 0
         // Refresh every item's own validation first, same reasoning as validateGroup.
@@ -417,10 +648,22 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
             if (groupEntries.has(itemPath)) await validateGroup(itemPath)
             if (arrayEntries.has(itemPath)) await validateArray(itemPath)
         }
+        await runArrayValidator(path)
+    }
 
-        const value = getAtPath(buildValues(false), path)
-        const issues = await runValidators(entry.validate, value)
-        state.arrayErrors[path] = issues.map((issue) => issue.message)
+    /** Runs `FormSchema.validate` against the whole form, routing issues by path. */
+    async function runFormValidator(): Promise<void> {
+        if (!schema.validate) return
+
+        const key = 'form:'
+        const isLatest = beginRun(key)
+        const reads = new Set<string>()
+        const issues = await runValidators(schema.validate, buildValues(false), () => buildContext('', reads))
+        if (!isLatest()) return
+        recordDependencies(key, reads)
+        const { routed, unrouted } = routeIssues('', issues)
+        applyCrossErrors(key, routed)
+        state.formErrors = unrouted
     }
 
     async function validateAll(): Promise<boolean> {
@@ -428,17 +671,59 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
             await validateField(name)
         }
         for (const name of groupEntries.keys()) {
-            await validateGroup(name)
+            await runGroupValidator(name)
         }
         for (const name of arrayEntries.keys()) {
-            await validateArray(name)
+            await runArrayValidator(name)
         }
+        await runFormValidator()
 
         state.isValid =
             Object.values(state.fields).every((field) => field.errors.length === 0) &&
             Object.values(state.groupErrors).every((errors) => errors.length === 0) &&
-            Object.values(state.arrayErrors).every((errors) => errors.length === 0)
+            Object.values(state.arrayErrors).every((errors) => errors.length === 0) &&
+            state.formErrors.length === 0
         return state.isValid
+    }
+
+    /** True once the user has interacted with anything under `prefix` (`''` = the whole form). */
+    function hasInteractionUnder(prefix: string): boolean {
+        if (state.submitAttempted) return true
+        return Object.entries(state.fields).some(([path, field]) => field.touched && (prefix === '' || isUnderPath(path, prefix)))
+    }
+
+    /** Runs one validation target by key, if the user has interacted enough for it to show. */
+    function runTargetIfActive(key: string): Promise<void> | undefined {
+        const separator = key.indexOf(':')
+        const kind = key.slice(0, separator)
+        const path = key.slice(separator + 1)
+        if (kind === 'field') {
+            const field = state.fields[path]
+            return field && (field.touched || state.submitAttempted) ? validateField(path) : undefined
+        }
+        if (!hasInteractionUnder(path)) return undefined
+        if (kind === 'group') return runGroupValidator(path)
+        if (kind === 'array') return runArrayValidator(path)
+        if (kind === 'form') return runFormValidator()
+        return undefined
+    }
+
+    /**
+     * Live validation after the field at `path` changed or blurred: the field itself, every
+     * target whose function validators read that value, its ancestor groups and arrays, and
+     * the form-level validator. Each runs only once it is relevant to show (touched / submit).
+     */
+    async function revalidateAfterChange(path: string): Promise<void> {
+        const targets = new Set<string>([`field:${path}`])
+        for (const [key, reads] of dependencies) {
+            if ([...reads].some((read) => pathsOverlap(read, path))) targets.add(key)
+        }
+        for (let ancestor = parentPathOf(path); ancestor; ancestor = parentPathOf(ancestor)) {
+            if (groupEntries.has(ancestor)) targets.add(`group:${ancestor}`)
+            if (arrayEntries.has(ancestor)) targets.add(`array:${ancestor}`)
+        }
+        if (schema.validate) targets.add('form:')
+        await Promise.all([...targets].map(runTargetIfActive))
     }
 
     function getFieldBinding<T = unknown>(name: string): FieldBinding<T> {
@@ -452,11 +737,11 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
             'onUpdate:modelValue': (value: T) => {
                 field.value = value
                 field.dirty = value !== resolveFieldSeed(name, initialValues)
-                if (field.touched || state.submitAttempted) void validateField(name)
+                void revalidateAfterChange(name)
             },
             onBlur: () => {
                 field.touched = true
-                void validateField(name)
+                void revalidateAfterChange(name)
             },
         }
     }
@@ -479,11 +764,11 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
                 const value = (event.target as HTMLInputElement).value
                 field.value = value
                 field.dirty = value !== resolveFieldSeed(name, initialValues)
-                if (field.touched || state.submitAttempted) void validateField(name)
+                void revalidateAfterChange(name)
             },
             onBlur: () => {
                 field.touched = true
-                void validateField(name)
+                void revalidateAfterChange(name)
             },
         }
     }
@@ -540,6 +825,11 @@ export function useFormEngine(schema: FormSchema, options: FormEngineOptions = {
         for (const name of groupEntries.keys()) {
             state.groupErrors[name] = []
         }
+        state.formErrors = []
+        ownErrors.clear()
+        crossErrors.clear()
+        // Dropping the tokens turns any validation still in flight into a discarded stale run.
+        runTokens.clear()
         for (const name of arrayEntries.keys()) {
             state.arrayErrors[name] = []
         }

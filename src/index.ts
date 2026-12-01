@@ -12,6 +12,7 @@ export type {
     GroupFieldEntry,
     InputFieldEntry,
     StaticFieldEntry,
+    ValidationContext,
 } from './types/field'
 export type { FieldBinding, FieldState, NativeFieldBinding } from './types/field-state'
 export type { FormState } from './types/form-state'

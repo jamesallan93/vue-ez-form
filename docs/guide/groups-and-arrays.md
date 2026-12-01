@@ -29,8 +29,13 @@ group or array child's *real* value, not `undefined`:
 }
 ```
 
-An issue with a `path` routes to the child named by `path[0]`; a pathless issue becomes a
-group-level error (`state.groupErrors[name]`).
+An issue with a `path` routes to the field at that full path under the group (so
+`['address', 'street']` reaches the nested field); a pathless issue, or one that matches no
+field, becomes a group-level error (`state.groupErrors[name]`). A group's validator also
+runs live as you type, once any field inside it has been touched.
+
+You don't need a group just to compare two fields. See
+[Cross-field validation](/guide/validation.md#cross-field-validation).
 
 The plain function above is the escape hatch; most of the time you'd reach for your
 validation library's own cross-field support instead, exactly the way you already would

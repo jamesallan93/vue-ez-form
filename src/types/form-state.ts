@@ -21,6 +21,11 @@ export interface FormState {
    */
   groupErrors: Record<string, string[]>
   /**
+   * Form-level validation errors: issues from `FormSchema.validate` that carried no `path`,
+   * or a path matching no field.
+   */
+  formErrors: string[]
+  /**
    * The current number of items in each array field, keyed by the array's full path. Drives
    * how many times the renderer repeats `items`.
    */
@@ -37,6 +42,6 @@ export interface FormState {
   submitAttempted: boolean
   /** Whether the form's submit flow (validation, then the consumer's submit handler) is running. */
   isSubmitting: boolean
-  /** Whether every field and group currently has no errors. */
+  /** Whether every field, group, array, and the form itself currently has no errors. */
   isValid: boolean
 }
